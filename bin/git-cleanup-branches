@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+PROTECTED_BRANCHES_REGEX='^(main|master|develop)$'
+
+echo "🔎 Fetching remote references and tags..."
+git fetch --prune --tags
+
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+echo
+echo "🧹 Proposed cleanup plan:"
+echo
+
+BRANCHES_TO_DELETE=$(
+    git branch --merged |
+    sed 's/^[*[:space:]]*//' |
+    grep -Ev "$PROTECTED_BRANCHES_REGEX" |
+    grep -Ev "^$CURRENT_BRANCH$" || true
+)
+
+if [[ -z "$BRANCHES_TO_DELETE" ]]; then
+    echo "✅ No merged local branches found to delete."
+    exit 0
+fi
+
+echo "The following local branches will be deleted:"
+echo
+printf "%s\n" "$BRANCHES_TO_DELETE" | sed 's/^/  - /'
+echo
+
+read -r -p "Execute this plan? [y/N] " CONFIRMATION
+
+case "$CONFIRMATION" in
+    y|Y|yes|YES|Yes)
+        echo
+        echo "🗑️  Deleting local branches..."
+
+        while IFS= read -r branch; do
+            [[ -z "$branch" ]] && continue
+            git branch -d "$branch"
+        done <<< "$BRANCHES_TO_DELETE"
+
+        echo
+        echo "✅ Cleanup completed."
+        ;;
+    *)
+        echo "❌ Operation cancelled. No branches were deleted."
+        exit 0
+        ;;
+esac

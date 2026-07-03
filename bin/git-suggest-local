@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+HOST="${LOCAL_LLM_HOST:-http://127.0.0.1:8989}"
+API_KEY="${LOCAL_LLM_APIKEY:?The LOCAL_LLM_APIKEY environment variable is not set.}"
+
+if git diff --cached --quiet; then
+    echo "❌ No staged changes found."
+    exit 1
+fi
+
+echo "🤖 Local LLM is creating a commit message suggestion..."
+
+MODEL=$(curl -s \
+    -H "Authorization: Bearer $API_KEY" \
+    "$HOST/v1/models" |
+    jq -r '.data[0].id')
+
+if [[ -z "$MODEL" || "$MODEL" == "null" ]]; then
+    echo "❌ Could not determine a model from LM Studio."
+    exit 1
+fi
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+TICKET=$(
+    echo "$BRANCH" |
+    awk -F/ '$1=="feature" {
+        split($2,a,"-");
+        if(a[1] ~ /^[A-Za-z0-9]+$/ && a[2] ~ /^[0-9]+$/)
+            print "Ref: "a[1]"-"a[2]
+    }'
+)
+
+DIFF=$(git diff --cached)
+
+PROMPT=$(cat <<EOF
+Generate a concise Git commit message based on the staged diff.
+
+Requirements:
+- Follow Conventional Commits v1.0.0.
+- Never use an optional scope.
+- Use one of: feat, fix, refactor, docs, test, perf, build, ci, chore.
+- Write an imperative subject.
+- Keep the first line under 72 characters.
+- Add a body only if it improves clarity.
+- Output ONLY the commit message.
+- Do not use markdown.
+- Do not wrap the answer in backticks.
+- Do not explain your reasoning.
+
+If a ticket reference is provided, append it at the end of the commit message.
+
+Ticket:
+$TICKET
+
+Staged diff:
+
+$DIFF
+EOF
+)
+
+JSON=$(jq -n \
+    --arg model "$MODEL" \
+    --arg prompt "$PROMPT" \
+    '{
+        model: $model,
+        temperature: 0.2,
+        messages: [
+            {
+                role: "user",
+                content: $prompt
+            }
+        ]
+    }')
+
+SUGGESTION=$(
+    curl -s \
+        "$HOST/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer $API_KEY" \
+        -d "$JSON" |
+    jq -r '.choices[0].message.content'
+)
+
+SUGGESTION=$(printf "%s\n" "$SUGGESTION" |
+    sed -e '1{/^```/d;}' \
+        -e '${/^```/d;}')
+
+SUGGESTION=$(printf "%s" "$SUGGESTION" |
+    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+if [[ -z "$SUGGESTION" || "$SUGGESTION" == "null" ]]; then
+    echo "❌ The model did not create a commit message."
+    exit 1
+fi
+
+COMMIT_MSG_FILE=$(mktemp)
+trap 'rm -f "$COMMIT_MSG_FILE"' EXIT
+
+printf "%s\n" "$SUGGESTION" > "$COMMIT_MSG_FILE"
+
+echo
+echo "----------------------------------------"
+cat "$COMMIT_MSG_FILE"
+echo "----------------------------------------"
+echo
+
+git commit --edit --file "$COMMIT_MSG_FILE"

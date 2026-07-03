@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+HOST="${LOCAL_LLM_HOST:-http://127.0.0.1:1234}"
+API_KEY="${LOCAL_LLM_APIKEY:?The LOCAL_LLM_APIKEY environment variable is not set.}"
+
+if git diff --quiet; then
+    echo "❌ No unstaged changes found."
+    exit 0
+fi
+
+echo "🤖 Local LLM is creating a compact commit plan..."
+
+ROOT=$(git rev-parse --show-toplevel)
+STATUS=$(git status --porcelain)
+
+MODEL=$(curl -s \
+    -H "Authorization: Bearer $API_KEY" \
+    "$HOST/v1/models" |
+    jq -r '.data[0].id')
+
+if [[ -z "$MODEL" || "$MODEL" == "null" ]]; then
+    echo "❌ Could not determine a model from LM Studio."
+    exit 1
+fi
+
+PROMPT=$(cat <<EOF
+Analyze the current unstaged files from 'git status --porcelain'.
+
+Group these files into logically separated, semantically correct commits according to Conventional Commits.
+
+Use EXACTLY the following output format and no other text:
+
+Here are the X logical commit slices:
+---
+#1: <Conventional Commit Message, 1st line only>
+Changed files:
+M path/to/file.ts
+A path/to/newfile.html
+
+---
+#2: <Conventional Commit Message, 1st line only>
+Changed files:
+M path/to/other.ts
+
+Rules:
+- Use only files from the provided git status output.
+- Keep every commit message to one line.
+- Never use an optional scope.
+- Use one of: feat, fix, refactor, docs, test, perf, build, ci, chore.
+- Do not add explanations.
+- Do not use markdown code fences.
+- Do not invent file paths.
+
+Diff status:
+$STATUS
+EOF
+)
+
+JSON=$(jq -n \
+    --arg model "$MODEL" \
+    --arg prompt "$PROMPT" \
+    '{
+        model: $model,
+        temperature: 0.2,
+        messages: [
+            {
+                role: "user",
+                content: $prompt
+            }
+        ]
+    }')
+
+OUTPUT=$(
+    curl -s \
+        "$HOST/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer $API_KEY" \
+        -d "$JSON" |
+    jq -r '.choices[0].message.content'
+)
+
+OUTPUT=$(printf "%s\n" "$OUTPUT" |
+    sed -e '1{/^```/d;}' \
+        -e '${/^```/d;}')
+
+OUTPUT=$(printf "%s" "$OUTPUT" |
+    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+if [[ -z "$OUTPUT" || "$OUTPUT" == "null" ]]; then
+    echo "❌ The local model could not create a commit plan."
+    exit 1
+fi
+
+printf "%s\n" "$OUTPUT" | tee "$ROOT/.gitplan"

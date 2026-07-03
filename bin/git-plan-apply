@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT=$(git rev-parse --show-toplevel)
+PLAN="$ROOT/.gitplan"
+
+if [[ ! -f "$PLAN" || ! -s "$PLAN" ]]; then
+    echo "❌ No active plan found. Create one first with: git plan"
+    exit 1
+fi
+
+show_plan() {
+    echo "📄 Current commit plan:"
+    cat "$PLAN"
+}
+
+remove_slice_from_plan() {
+    local slice_id="$1"
+
+    awk -v id="#$slice_id:" '
+        BEGIN { skip=0 }
+        $0 ~ id { skip=1; next }
+        skip && /^#/ { skip=0 }
+        !skip { print }
+    ' "$PLAN" > "$PLAN.tmp"
+
+    mv "$PLAN.tmp" "$PLAN"
+
+    if [[ ! -s "$PLAN" ]] || ! grep -q "^#" "$PLAN"; then
+        rm -f "$PLAN"
+        echo "🎉 All slices processed. .gitplan has been cleaned up."
+    fi
+}
+
+get_message() {
+    local slice_id="$1"
+
+    awk -v id="#$slice_id:" '
+        $0 ~ id {
+            sub(/^#[0-9]+:[[:space:]]*/, "")
+            print
+            exit
+        }
+    ' "$PLAN"
+}
+
+get_files() {
+    local slice_id="$1"
+
+    awk -v id="#$slice_id:" '
+        BEGIN { found=0 }
+        $0 ~ id { found=1; next }
+        found && /^#/ { exit }
+        found && /^[MADRCU?][[:space:]]+/ {
+            sub(/^[MADRCU?][[:space:]]+/, "")
+            print
+        }
+    ' "$PLAN"
+}
+
+commit_slice() {
+    local slice_id="$1"
+    local auto_mode="${2:-false}"
+
+    if ! grep -q "^#$slice_id:" "$PLAN"; then
+        echo "❌ Slice #$slice_id was not found in the plan."
+        echo
+        show_plan
+        exit 1
+    fi
+
+    local msg
+    msg=$(get_message "$slice_id")
+
+    if [[ -z "$msg" ]]; then
+        echo "❌ Could not read commit message for slice #$slice_id."
+        exit 1
+    fi
+
+    mapfile -t files < <(get_files "$slice_id")
+
+    if [[ "${#files[@]}" -eq 0 ]]; then
+        echo "❌ No files found for slice #$slice_id, or the plan format is invalid."
+        exit 1
+    fi
+
+    echo "📦 Staging files for slice #$slice_id:"
+    printf "  %s\n" "${files[@]}"
+
+    git add -- "${files[@]}"
+
+    echo
+    echo "📝 Commit: $msg"
+
+    if [[ "$auto_mode" == "true" ]]; then
+        if git commit -m "$msg"; then
+            remove_slice_from_plan "$slice_id"
+        else
+            echo "❌ Commit failed. The files remain staged."
+            exit 1
+        fi
+    else
+        COMMIT_MSG_FILE=$(mktemp)
+        trap 'rm -f "$COMMIT_MSG_FILE"' EXIT
+
+        printf "%s\n" "$msg" > "$COMMIT_MSG_FILE"
+
+        if git commit --edit --file "$COMMIT_MSG_FILE"; then
+            echo
+            echo "✅ Commit successful. Removing slice #$slice_id from .gitplan..."
+            remove_slice_from_plan "$slice_id"
+        else
+            echo "❌ Commit cancelled. The files remain staged."
+            exit 1
+        fi
+    fi
+}
+
+if [[ "${1:-}" == "" ]]; then
+    show_plan
+    exit 0
+fi
+
+if [[ "$1" == "all" ]]; then
+    echo "🚀 Processing all remaining slices automatically..."
+
+    while [[ -f "$PLAN" ]] && grep -q "^#" "$PLAN"; do
+        NEXT_ID=$(grep -m 1 "^#" "$PLAN" | cut -d: -f1 | tr -d "#")
+
+        if [[ -z "$NEXT_ID" ]]; then
+            break
+        fi
+
+        commit_slice "$NEXT_ID" true
+    done
+
+    echo "🎉 All slices committed successfully."
+    exit 0
+fi
+
+if ! [[ "$1" =~ ^[0-9]+$ ]]; then
+    echo "❌ Invalid slice index: $1"
+    echo
+    show_plan
+    exit 1
+fi
+
+commit_slice "$1" false

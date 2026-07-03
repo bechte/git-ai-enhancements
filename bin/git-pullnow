@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+TARGET_BRANCH="${1:-}"
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+if [[ "$CURRENT_BRANCH" == "HEAD" ]]; then
+    echo "❌ You are in a detached HEAD state."
+    exit 1
+fi
+
+if [[ -z "$TARGET_BRANCH" ]]; then
+    TARGET_BRANCH="$CURRENT_BRANCH"
+fi
+
+STASH_CREATED=false
+
+if ! git diff --quiet || \
+   ! git diff --cached --quiet || \
+   [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+    echo "📦 Stashing local changes..."
+    git stash push -u -m "pullnow temporary stash"
+    STASH_CREATED=true
+fi
+
+cleanup() {
+    if [[ "$CURRENT_BRANCH" != "$(git rev-parse --abbrev-ref HEAD)" ]]; then
+        echo "↩️  Switching back to $CURRENT_BRANCH..."
+        git checkout "$CURRENT_BRANCH"
+    fi
+
+    if [[ "$STASH_CREATED" == "true" ]]; then
+        echo "📦 Restoring local changes..."
+        git stash pop
+    fi
+}
+
+trap cleanup EXIT
+
+if [[ "$TARGET_BRANCH" != "$CURRENT_BRANCH" ]]; then
+    echo "🔀 Switching to $TARGET_BRANCH..."
+    git checkout "$TARGET_BRANCH"
+fi
+
+echo "⬇️  Pulling $TARGET_BRANCH..."
+git pull
+
+if [[ "$TARGET_BRANCH" != "$CURRENT_BRANCH" ]]; then
+    echo
+    echo "ℹ️  $TARGET_BRANCH is now up to date."
+    echo "   You will be back on $CURRENT_BRANCH afterwards."
+    echo "   If needed, you can now run for example:"
+    echo
+    echo "      git rebase $TARGET_BRANCH"
+    echo
+    echo "   or"
+    echo
+    echo "      git merge $TARGET_BRANCH"
+fi

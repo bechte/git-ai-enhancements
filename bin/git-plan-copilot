@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+if ! command -v copilot >/dev/null 2>&1; then
+    echo "❌ GitHub Copilot CLI was not found."
+    exit 1
+fi
+
+if git diff --quiet; then
+    echo "❌ No unstaged changes found."
+    exit 0
+fi
+
+echo "🤖 Copilot is creating a compact commit plan..."
+
+ROOT=$(git rev-parse --show-toplevel)
+STATUS=$(git status --porcelain)
+
+PROMPT=$(cat <<EOF
+Analyze the current unstaged files from 'git status --porcelain'.
+
+Group these files into logically separated, semantically correct commits according to Conventional Commits.
+
+Use EXACTLY the following output format and no other text:
+
+Here are the X logical commit slices:
+---
+#1: <Conventional Commit Message, 1st line only>
+Changed files:
+M path/to/file.ts
+A path/to/newfile.html
+
+---
+#2: <Conventional Commit Message, 1st line only>
+Changed files:
+M path/to/other.ts
+
+Rules:
+- Use only files from the provided git status output.
+- Keep every commit message to one line.
+- Never use an optional scope.
+- Use one of: feat, fix, refactor, docs, test, perf, build, ci, chore.
+- Do not add explanations.
+- Do not use markdown code fences.
+- Do not invent file paths.
+
+Diff status:
+$STATUS
+EOF
+)
+
+OUTPUT=$(copilot -p "$PROMPT")
+
+if [[ -z "$OUTPUT" || "$OUTPUT" == "null" ]]; then
+    echo "❌ Copilot could not create a commit plan."
+    exit 1
+fi
+
+printf "%s\n" "$OUTPUT" | tee "$ROOT/.gitplan"
