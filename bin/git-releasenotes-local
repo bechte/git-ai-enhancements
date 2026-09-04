@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+HOST="${LOCAL_LLM_HOST:-http://127.0.0.1:1234}"
+API_KEY="${LOCAL_LLM_APIKEY:?The LOCAL_LLM_APIKEY environment variable is not set.}"
+
+PATCH_OPTION=()
+
+while getopts ":p" option; do
+    case "$option" in
+        p)
+            PATCH_OPTION+=("-p")
+            ;;
+        \?)
+            echo "Usage: git releasenotes [-p] <start-tag> <end-tag>" >&2
+            exit 1
+            ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+if [[ $# -ne 2 ]]; then
+    echo "Usage: git releasenotes [-p] <start-tag> <end-tag>" >&2
+    exit 1
+fi
+
+START_TAG="$1"
+END_TAG="$2"
+
+if ! git rev-parse --verify --quiet "$START_TAG^{commit}" >/dev/null; then
+    echo "❌ Start tag '$START_TAG' does not exist or does not point to a commit." >&2
+    exit 1
+fi
+
+if ! git rev-parse --verify --quiet "$END_TAG^{commit}" >/dev/null; then
+    echo "❌ End tag '$END_TAG' does not exist or does not point to a commit." >&2
+    exit 1
+fi
+
+echo "🤖 Local LLM is creating release notes for $START_TAG..$END_TAG..." >&2
+
+MODEL=$(curl -s \
+    -H "Authorization: Bearer $API_KEY" \
+    "$HOST/v1/models" |
+    jq -r '.data[0].id')
+
+if [[ -z "$MODEL" || "$MODEL" == "null" ]]; then
+    echo "❌ Could not determine a model from LM Studio." >&2
+    exit 1
+fi
+
+if [[ ${#PATCH_OPTION[@]} -gt 0 ]]; then
+    GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' "${PATCH_OPTION[@]}" "$START_TAG..$END_TAG")
+else
+    GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' "$START_TAG..$END_TAG")
+fi
+
+if [[ -z "$GIT_LOG" ]]; then
+    echo "❌ No commits found between $START_TAG and $END_TAG." >&2
+    exit 1
+fi
+
+PROMPT=$(cat <<EOF
+I am providing an excerpt from a Git log containing the changes in a release. Create a short, easy-to-understand release summary for end customers.
+
+Requirements:
+- Assign each ticket to exactly one of the following categories:
+    1. Features - new or enhanced functionality
+    2. Bugfixes - bug fixes or corrections to existing behavior
+    3. Service Tickets - technical, editorial, or maintenance-related changes without new customer-facing functionality
+- Derive the category from branch and commit names, for example \`feature/\` or \`feat:\` for features, and \`bugfix/\` or \`fix:\` for bugfixes. Assign other tickets to Service Tickets unless the log provides clear evidence for a different classification.
+- If a category contains no tickets, omit that category.
+- Combine multiple commits belonging to the same ticket into one entry.
+- Include the ticket number and a short, meaningful heading for each entry.
+- Derive ticket numbers from the branch name or take them from the commit message. They usually appear at the very beginning or end of the message.
+- If a ticket number is missing, write TICKETLESS.
+- Describe the impact in one or two simple sentences suitable for customers. Avoid technical terms such as file names, components, APIs, frameworks, databases, or internal implementation details.
+- Output only the release notes in the specified Markdown format.
+- Do not use Markdown code blocks.
+
+Output format:
+
+## Features
+
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
+
+## Bugfixes
+
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
+
+## Service Tickets
+
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
+
+Git log:
+
+$GIT_LOG
+EOF
+)
+
+JSON=$(jq -n \
+    --arg model "$MODEL" \
+    --arg prompt "$PROMPT" \
+    '{
+        model: $model,
+        temperature: 0.2,
+        messages: [
+            {
+                role: "user",
+                content: $prompt
+            }
+        ]
+    }')
+
+OUTPUT=$(
+    curl -s \
+        "$HOST/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer $API_KEY" \
+        -d "$JSON" |
+    jq -r '.choices[0].message.content'
+)
+
+OUTPUT=$(printf "%s\n" "$OUTPUT" |
+    sed -e '1{/^```/d;}' \
+        -e '${/^```/d;}')
+
+OUTPUT=$(printf "%s" "$OUTPUT" |
+    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+if [[ -z "$OUTPUT" || "$OUTPUT" == "null" ]]; then
+    echo "❌ The local model could not create release notes." >&2
+    exit 1
+fi
+
+printf "%s\n" "$OUTPUT"

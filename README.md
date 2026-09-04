@@ -69,6 +69,8 @@ ln -sf <repository>/git-suggest-copilot ~/bin/git-suggest-copilot
 ln -sf <repository>/git-plan-local ~/bin/git-plan-local
 ln -sf <repository>/git-plan-copilot ~/bin/git-plan-copilot
 ln -sf <repository>/git-plan-apply ~/bin/git-plan-apply
+ln -sf <repository>/git-releasenotes-local ~/bin/git-releasenotes-local
+ln -sf <repository>/git-releasenotes-copilot ~/bin/git-releasenotes-copilot
 ```
 
 Ensure all scripts are executable:
@@ -103,6 +105,9 @@ Add the following aliases to your `~/.gitconfig`:
     plan-copilot = "!~/bin/git-plan-copilot"
 
     plan-apply = "!~/bin/git-plan-apply"
+
+    releasenotes = "!~/bin/git-releasenotes-local"
+    releasenotes-copilot = "!~/bin/git-releasenotes-copilot"
 ```
 
 Note: We recommend to use local operations over using copilots credits, therefore, the default command uses the local LLM. You can change this preference on your behalf.
@@ -139,6 +144,7 @@ Once authenticated, the following commands become available:
 
 - `git suggest-copilot`
 - `git plan-copilot`
+- `git releasenotes-copilot`
 
 ---
 
@@ -230,6 +236,7 @@ The local commands are now available:
 ```bash
 git suggest
 git plan
+git releasenotes
 ```
 
 ---
@@ -286,6 +293,48 @@ Automatically apply all remaining slices:
 
 ```bash
 git plan-apply all
+```
+
+---
+
+## Create customer-ready release notes
+
+Using the local LLM:
+
+```bash
+git releasenotes <start> <end>
+```
+
+You can use tags for the start and end parameters. For example:
+
+```bash
+git releasenotes RELEASE_08 RELEASE_09
+```
+
+With `-p`, the changes from the commits are also passed to the local model. This can improve the result, but it may also exceed the model's context window.
+
+```bash
+git releasenotes -p <start> <end>
+```
+The command sends this Git log range to the local model:
+
+```bash
+git --no-pager log --pretty=format:'%h%x09%s%x09%b' <start>..<end>
+```
+
+The generated release notes are printed as Markdown.
+
+
+Using GitHub Copilot:
+
+```bash
+git releasenotes-copilot <start> <end>
+```
+
+With `-p`, the changes from the commits are also passed to Copilot:
+
+```bash
+git releasenotes-copilot -p <start> <end>
 ```
 
 ---
