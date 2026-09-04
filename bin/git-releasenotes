@@ -5,8 +5,23 @@ set -euo pipefail
 HOST="${LOCAL_LLM_HOST:-http://127.0.0.1:1234}"
 API_KEY="${LOCAL_LLM_APIKEY:?The LOCAL_LLM_APIKEY environment variable is not set.}"
 
+PATCH_OPTION=()
+
+while getopts ":p" option; do
+    case "$option" in
+        p)
+            PATCH_OPTION+=("-p")
+            ;;
+        \?)
+            echo "Usage: git releasenotes [-p] <start-tag> <end-tag>" >&2
+            exit 1
+            ;;
+    esac
+done
+shift $((OPTIND - 1))
+
 if [[ $# -ne 2 ]]; then
-    echo "Usage: git releasenotes <start-tag> <end-tag>" >&2
+    echo "Usage: git releasenotes [-p] <start-tag> <end-tag>" >&2
     exit 1
 fi
 
@@ -35,7 +50,11 @@ if [[ -z "$MODEL" || "$MODEL" == "null" ]]; then
     exit 1
 fi
 
-GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' -p "$START_TAG..$END_TAG")
+if [[ ${#PATCH_OPTION[@]} -gt 0 ]]; then
+    GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' "${PATCH_OPTION[@]}" "$START_TAG..$END_TAG")
+else
+    GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' "$START_TAG..$END_TAG")
+fi
 
 if [[ -z "$GIT_LOG" ]]; then
     echo "❌ No commits found between $START_TAG and $END_TAG." >&2

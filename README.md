@@ -302,10 +302,16 @@ Using the local LLM:
 git releasenotes RELEASE_08 RELEASE_09
 ```
 
+With `-p`, the changes from the commits are also passed to the local model. This can improve the result, but it may also exceed the model's context window.
+
+```bash
+git releasenotes -p RELEASE_08 RELEASE_09
+```
+
 The command sends this Git log range to the local model:
 
 ```bash
-git --no-pager log --pretty=format:'%h%x09%s%x09%b' -p RELEASE_08..RELEASE_09
+git --no-pager log --pretty=format:'%h%x09%s%x09%b' RELEASE_08..RELEASE_09
 ```
 
 The generated release notes are printed as Markdown.
