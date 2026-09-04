@@ -43,41 +43,41 @@ if [[ -z "$GIT_LOG" ]]; then
 fi
 
 PROMPT=$(cat <<EOF
-Ich gebe dir einen Ausschnitt aus einem Git-Log mit den Änderungen eines Releases. Erstelle daraus eine kurze, verständliche Release-Zusammenfassung für Endkunden.
+I am providing an excerpt from a Git log containing the changes in a release. Create a short, easy-to-understand release summary for end customers.
 
-Vorgaben:
-- Ordne jedes Ticket genau einer der folgenden Kategorien zu:
-  1. Features – neue oder erweiterte Funktionen
-  2. Bugfixes – Fehlerbehebungen oder Korrekturen bestehenden Verhaltens
-  3. Service-Tickets – technische, redaktionelle oder wartungsbezogene Änderungen ohne neue Endkundenfunktion
-- Leite die Kategorie aus Branch- und Commit-Bezeichnungen ab, z. B. \`feature/\` oder \`feat:\` für Features, \`bugfix/\` oder \`fix:\` für Bugfixes. Sonstige Tickets ordne als Service-Tickets ein, sofern aus dem Log keine andere Zuordnung eindeutig hervorgeht.
-- Falls keine Tickets in einer Kategorie vorliegen, lasse diese Kategorie weg.
-- Fasse mehrere Commits desselben Tickets zu einem Eintrag zusammen.
-- Nenne pro Eintrag die Ticketnummer und eine kurze, aussagekräftige Überschrift.
-- Leite Ticketnummern aus dem Branch-Namen ab oder entnimm sie der Commit-Message. Meist steht sie ganz am Anfang oder ganz am Ende der Message.
-- Fehlt eine Ticketnummer, dann schreib TICKETLOS.
-- Beschreibe die Auswirkung in ein bis zwei einfachen, kundentauglichen Sätzen. Vermeide technische Begriffe wie Dateinamen, Komponenten, APIs, Frameworks, Datenbanken oder interne Implementierungsdetails.
-- Gib ausschließlich die Release Notes im vorgegebenen Markdown-Format aus.
-- Verwende keine Markdown-Codeblöcke.
+Requirements:
+- Assign each ticket to exactly one of the following categories:
+    1. Features - new or enhanced functionality
+    2. Bugfixes - bug fixes or corrections to existing behavior
+    3. Service Tickets - technical, editorial, or maintenance-related changes without new customer-facing functionality
+- Derive the category from branch and commit names, for example \`feature/\` or \`feat:\` for features, and \`bugfix/\` or \`fix:\` for bugfixes. Assign other tickets to Service Tickets unless the log provides clear evidence for a different classification.
+- If a category contains no tickets, omit that category.
+- Combine multiple commits belonging to the same ticket into one entry.
+- Include the ticket number and a short, meaningful heading for each entry.
+- Derive ticket numbers from the branch name or take them from the commit message. They usually appear at the very beginning or end of the message.
+- If a ticket number is missing, write TICKETLESS.
+- Describe the impact in one or two simple sentences suitable for customers. Avoid technical terms such as file names, components, APIs, frameworks, databases, or internal implementation details.
+- Output only the release notes in the specified Markdown format.
+- Do not use Markdown code blocks.
 
-Ausgabeformat:
+Output format:
 
 ## Features
 
-- **[TICKET-NUMMER] – [Titel]**
-  [Kundentaugliche Beschreibung]
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
 
 ## Bugfixes
 
-- **[TICKET-NUMMER] – [Titel]**
-  [Kundentaugliche Beschreibung]
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
 
-## Service-Tickets
+## Service Tickets
 
-- **[TICKET-NUMMER] – [Titel]**
-  [Kundentaugliche Beschreibung]
+- **[TICKET NUMBER] - [TITLE]**
+    [Customer-facing description]
 
-Git-Log:
+Git log:
 
 $GIT_LOG
 EOF
