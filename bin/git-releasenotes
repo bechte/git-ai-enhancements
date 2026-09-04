@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+HOST="${LOCAL_LLM_HOST:-http://127.0.0.1:1234}"
+API_KEY="${LOCAL_LLM_APIKEY:?The LOCAL_LLM_APIKEY environment variable is not set.}"
+
+if [[ $# -ne 2 ]]; then
+    echo "Usage: git releasenotes <start-tag> <end-tag>" >&2
+    exit 1
+fi
+
+START_TAG="$1"
+END_TAG="$2"
+
+if ! git rev-parse --verify --quiet "$START_TAG^{commit}" >/dev/null; then
+    echo "❌ Start tag '$START_TAG' does not exist or does not point to a commit." >&2
+    exit 1
+fi
+
+if ! git rev-parse --verify --quiet "$END_TAG^{commit}" >/dev/null; then
+    echo "❌ End tag '$END_TAG' does not exist or does not point to a commit." >&2
+    exit 1
+fi
+
+echo "🤖 Local LLM is creating release notes for $START_TAG..$END_TAG..." >&2
+
+MODEL=$(curl -s \
+    -H "Authorization: Bearer $API_KEY" \
+    "$HOST/v1/models" |
+    jq -r '.data[0].id')
+
+if [[ -z "$MODEL" || "$MODEL" == "null" ]]; then
+    echo "❌ Could not determine a model from LM Studio." >&2
+    exit 1
+fi
+
+GIT_LOG=$(git --no-pager log --pretty=format:'%h%x09%s%x09%b' -p "$START_TAG..$END_TAG")
+
+if [[ -z "$GIT_LOG" ]]; then
+    echo "❌ No commits found between $START_TAG and $END_TAG." >&2
+    exit 1
+fi
+
+PROMPT=$(cat <<EOF
+Ich gebe dir einen Ausschnitt aus einem Git-Log mit den Änderungen eines Releases. Erstelle daraus eine kurze, verständliche Release-Zusammenfassung für Endkunden.
+
+Vorgaben:
+- Ordne jedes Ticket genau einer der folgenden Kategorien zu:
+  1. Features – neue oder erweiterte Funktionen
+  2. Bugfixes – Fehlerbehebungen oder Korrekturen bestehenden Verhaltens
+  3. Service-Tickets – technische, redaktionelle oder wartungsbezogene Änderungen ohne neue Endkundenfunktion
+- Leite die Kategorie aus Branch- und Commit-Bezeichnungen ab, z. B. \`feature/\` oder \`feat:\` für Features, \`bugfix/\` oder \`fix:\` für Bugfixes. Sonstige Tickets ordne als Service-Tickets ein, sofern aus dem Log keine andere Zuordnung eindeutig hervorgeht.
+- Falls keine Tickets in einer Kategorie vorliegen, lasse diese Kategorie weg.
+- Fasse mehrere Commits desselben Tickets zu einem Eintrag zusammen.
+- Nenne pro Eintrag die Ticketnummer und eine kurze, aussagekräftige Überschrift.
+- Leite Ticketnummern aus dem Branch-Namen ab oder entnimm sie der Commit-Message. Meist steht sie ganz am Anfang oder ganz am Ende der Message.
+- Fehlt eine Ticketnummer, dann schreib TICKETLOS.
+- Beschreibe die Auswirkung in ein bis zwei einfachen, kundentauglichen Sätzen. Vermeide technische Begriffe wie Dateinamen, Komponenten, APIs, Frameworks, Datenbanken oder interne Implementierungsdetails.
+- Gib ausschließlich die Release Notes im vorgegebenen Markdown-Format aus.
+- Verwende keine Markdown-Codeblöcke.
+
+Ausgabeformat:
+
+## Features
+
+- **[TICKET-NUMMER] – [Titel]**
+  [Kundentaugliche Beschreibung]
+
+## Bugfixes
+
+- **[TICKET-NUMMER] – [Titel]**
+  [Kundentaugliche Beschreibung]
+
+## Service-Tickets
+
+- **[TICKET-NUMMER] – [Titel]**
+  [Kundentaugliche Beschreibung]
+
+Git-Log:
+
+$GIT_LOG
+EOF
+)
+
+JSON=$(jq -n \
+    --arg model "$MODEL" \
+    --arg prompt "$PROMPT" \
+    '{
+        model: $model,
+        temperature: 0.2,
+        messages: [
+            {
+                role: "user",
+                content: $prompt
+            }
+        ]
+    }')
+
+OUTPUT=$(
+    curl -s \
+        "$HOST/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer $API_KEY" \
+        -d "$JSON" |
+    jq -r '.choices[0].message.content'
+)
+
+OUTPUT=$(printf "%s\n" "$OUTPUT" |
+    sed -e '1{/^```/d;}' \
+        -e '${/^```/d;}')
+
+OUTPUT=$(printf "%s" "$OUTPUT" |
+    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+if [[ -z "$OUTPUT" || "$OUTPUT" == "null" ]]; then
+    echo "❌ The local model could not create release notes." >&2
+    exit 1
+fi
+
+printf "%s\n" "$OUTPUT"
